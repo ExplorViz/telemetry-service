@@ -10,7 +10,7 @@ services:
       - 4317:4317
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.5
+    image: clickhouse/clickhouse-server:26.7
     hostname: clickhouse
     restart: always
     ports:

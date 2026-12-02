@@ -20,6 +20,7 @@ import (
 
 	"github.com/ExplorViz/telemetry-service/internal/communication"
 	"github.com/ExplorViz/telemetry-service/internal/function"
+	"github.com/ExplorViz/telemetry-service/internal/logs"
 	"github.com/ExplorViz/telemetry-service/internal/metrics/catalog"
 	"github.com/ExplorViz/telemetry-service/internal/metrics/values"
 	"github.com/ExplorViz/telemetry-service/internal/timestamp"
@@ -83,6 +84,10 @@ func main() {
 	metricValuesRepo := values.Repository{Conn: conn}
 	metricValuesHandler := values.NewHandler(metricValuesRepo)
 	metricValuesHandler.Register(mux)
+
+	logsRepo := logs.Repository{Conn: conn}
+	logsHandler := logs.NewHandler(logsRepo)
+	logsHandler.Register(mux)
 
 	srv := &http.Server{Addr: ":" + strconv.Itoa(*httpPort), Handler: corsHandler(addContentTypeJSON(mux))}
 

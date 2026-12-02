@@ -40,3 +40,11 @@ service:
         - explorviz_parsing
       exporters:
         - clickhouse
+
+    logs:
+      receivers: [otlp]
+      processors:
+        - attributes/add_default_landscape_token
+        - explorviz_parsing
+      exporters:
+        - clickhouse
