@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/ExplorViz/telemetry-service/internal/communication"
+	"github.com/ExplorViz/telemetry-service/internal/entitymetrics"
 	"github.com/ExplorViz/telemetry-service/internal/function"
 	"github.com/ExplorViz/telemetry-service/internal/logs"
 	"github.com/ExplorViz/telemetry-service/internal/metrics/catalog"
@@ -88,6 +89,10 @@ func main() {
 	logsRepo := logs.Repository{Conn: conn}
 	logsHandler := logs.NewHandler(logsRepo)
 	logsHandler.Register(mux)
+
+	entityMetricsRepo := entitymetrics.Repository{Conn: conn}
+	entityMetricsHandler := entitymetrics.NewHandler(entityMetricsRepo)
+	entityMetricsHandler.Register(mux)
 
 	srv := &http.Server{Addr: ":" + strconv.Itoa(*httpPort), Handler: corsHandler(addContentTypeJSON(mux))}
 
