@@ -1,8 +1,11 @@
 # telemetry-service
 
-The telemetry-service is a scalable service that queries [OpenTelemetry execution traces](https://opentelemetry.io/docs/concepts/signals/traces/) gathered from monitored software applications. It provides a REST API for communication with the [frontend](https://github.com/ExplorViz/frontend). The telemetry-service is responsible for providing data regarding communcation between entities, including timestamps and detailed trace information.
+The telemetry-service is a scalable service that queries [OpenTelemetry](https://opentelemetry.io/docs/concepts/signals/) telemetry gathered from monitored software applications. It provides a REST API for communication with the [frontend](https://github.com/ExplorViz/frontend) and is responsible for the following data:
 
-Traces are queried from a [ClickHouse](https://github.com/clickhouse/clickhouse) database instance, which receives its data from our [custom OTel Collector](https://github.com/ExplorViz/otel-collector) via the ClickHouse exporter. We also employ a [custom schema](https://github.com/ExplorViz/deployment/tree/main/docker/compose/configurations/clickhouse) based on the ClickHouse exporter's default schema for traces with some materialized columns for efficient attribute access.
+- **Traces:** communication between entities, including timestamps and detailed trace information
+- **Metrics:** a catalog of the available runtime metrics and the values of individual metrics over time
+
+Telemetry is queried from a [ClickHouse](https://github.com/clickhouse/clickhouse) database instance, which receives its data from our [custom OTel Collector](https://github.com/ExplorViz/otel-collector) via the ClickHouse exporter. We also employ a [custom schema](https://github.com/ExplorViz/deployment/tree/main/docker/compose/configurations/clickhouse) based on the ClickHouse exporter's default schemas with some materialized columns for efficient attribute access.
 
 For development instructions, continue reading below. If you just want to run ExplorViz locally, refer to our [Deployment repository](https://github.com/ExplorViz/deployment) instead.
 

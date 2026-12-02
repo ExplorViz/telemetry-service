@@ -32,3 +32,11 @@ service:
       exporters:
         - clickhouse
         - debug
+
+    metrics:
+      receivers: [otlp]
+      processors:
+        - attributes/add_default_landscape_token
+        - explorviz_parsing
+      exporters:
+        - clickhouse
