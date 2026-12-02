@@ -16,12 +16,12 @@ COPY . .
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /trace-service
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /telemetry-service
 
 FROM alpine:latest
 
-COPY --from=builder /trace-service /trace-service
+COPY --from=builder /telemetry-service /telemetry-service
 
 EXPOSE 8081
 
-ENTRYPOINT ["/trace-service"]
+ENTRYPOINT ["/telemetry-service"]

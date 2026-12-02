@@ -18,14 +18,14 @@ import (
 	"github.com/peterbourgon/ff/v4/ffhelp"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/ExplorViz/trace-service/internal/communication"
-	"github.com/ExplorViz/trace-service/internal/function"
-	"github.com/ExplorViz/trace-service/internal/timestamp"
-	"github.com/ExplorViz/trace-service/internal/trace"
+	"github.com/ExplorViz/telemetry-service/internal/communication"
+	"github.com/ExplorViz/telemetry-service/internal/function"
+	"github.com/ExplorViz/telemetry-service/internal/timestamp"
+	"github.com/ExplorViz/telemetry-service/internal/trace"
 )
 
 func main() {
-	fs := ff.NewFlagSet("trace-service")
+	fs := ff.NewFlagSet("telemetry-service")
 	var (
 		httpPort   = fs.Int('p', "port", 8081, "port to listen on for incoming HTTP requests")
 		dbHostAddr = fs.String('a', "db-addr", "localhost:19000", "network endpoint at which the Clickhouse database runs")
@@ -104,7 +104,7 @@ func main() {
  | |____ >  <| |_) | | (_) | |   \  /  | |/ /
  |______/_/\_\ .__/|_|\___/|_|    \/   |_/___|
              | |
-             |_|                 trace-service
+             |_|             telemetry-service
 
 `)
 

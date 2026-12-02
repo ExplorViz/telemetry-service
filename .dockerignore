@@ -19,7 +19,7 @@ Makefile
 githooks
 
 # Local build output
-/trace-service
+/telemetry-service
 /build
 /src
 /target

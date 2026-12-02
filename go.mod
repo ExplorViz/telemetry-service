@@ -1,4 +1,4 @@
-module github.com/ExplorViz/trace-service
+module github.com/ExplorViz/telemetry-service
 
 go 1.25.10
 
