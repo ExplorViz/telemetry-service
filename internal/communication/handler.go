@@ -3,7 +3,8 @@ package communication
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -27,13 +28,17 @@ func (h *Handler) getComm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
-
+	q := params.New(r.URL.Query())
 	searchParams := commSearchParams{
-		FromUnixNano: parseUintOrNil(query.Get("from")),
-		ToUnixNano:   parseUintOrNil(query.Get("to")),
-		TraceID:      query.Get("traceId"),
-		CommitHash:   query.Get("commit"),
+		FromUnixNano: q.OptUint("from"),
+		ToUnixNano:   q.OptUint("to"),
+		TraceID:      q.String("traceId"),
+		CommitHash:   q.String("commit"),
+	}
+
+	if err := q.Err(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	cs, err := h.repo.findCommunication(r.Context(), lt, searchParams)
@@ -46,12 +51,4 @@ func (h *Handler) getComm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-}
-
-func parseUintOrNil(s string) *uint64 {
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return nil
-	}
-	return &v
 }

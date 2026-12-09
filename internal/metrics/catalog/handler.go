@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/ExplorViz/telemetry-service/internal/params"
@@ -18,6 +17,12 @@ func NewHandler(r Repository) Handler {
 	}
 }
 
+// Maps the values of the "sortBy" parameter to the orderings they select.
+var sortings = map[string]MetricsSorting{
+	"nameAsc":  SortNameAsc,
+	"nameDesc": SortNameDesc,
+}
+
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v3/landscapes/{landscapeToken}/metrics", h.getLandscapeMetrics)
 }
@@ -29,49 +34,32 @@ func (h *Handler) getLandscapeMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
+	search := MetricsSearchParams{
+		SearchString:           q.OptString("searchString"),
+		IncludeDescription:     q.Bool("includeDescription"),
+		IncludeAttributeKeys:   q.Bool("includeAttributeKeys"),
+		IncludeAttributeValues: q.Bool("includeAttributeValues"),
+		PointKind:              q.OptString("pointKind"),
+		ServiceName:            q.OptString("serviceName"),
+		TelemetryKey:           q.OptString("telemetryKey"),
+		Limit:                  q.OptUint("limit"),
+		SortBy:                 params.EnumOr(q, "sortBy", SortNameAsc, sortings),
+	}
 
-	limit, err := params.ParseLimit(query)
-	if err != nil {
+	if q.AllOrNone("cursorName", "cursorPointKind") {
+		search.Cursor = &MetricsSearchCursor{
+			Name:      q.String("cursorName"),
+			PointKind: q.String("cursorPointKind"),
+		}
+	}
+
+	if err := q.Err(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	params := MetricsSearchParams{
-		SearchString:           strOrNil(query.Get("searchString")),
-		IncludeDescription:     query.Get("includeDescription") == "true",
-		IncludeAttributeKeys:   query.Get("includeAttributeKeys") == "true",
-		IncludeAttributeValues: query.Get("includeAttributeValues") == "true",
-		PointKind:              strOrNil(query.Get("pointKind")),
-		ServiceName:            strOrNil(query.Get("serviceName")),
-		TelemetryKey:           strOrNil(query.Get("telemetryKey")),
-		Limit:                  limit,
-	}
-
-	switch sortBy := query.Get("sortBy"); sortBy {
-	case "", "nameAsc":
-		params.SortBy = SortNameAsc
-	case "nameDesc":
-		params.SortBy = SortNameDesc
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "sortBy"`, sortBy), http.StatusBadRequest)
-		return
-	}
-
-	cursorName := query.Get("cursorName")
-	cursorPointKind := query.Get("cursorPointKind")
-
-	if cursorName != "" && cursorPointKind != "" {
-		params.Cursor = &MetricsSearchCursor{
-			Name:      cursorName,
-			PointKind: cursorPointKind,
-		}
-	} else if cursorName != "" || cursorPointKind != "" {
-		http.Error(w, "Provided some, but not all cursor values", http.StatusBadRequest)
-		return
-	}
-
-	metrics, err := h.repo.findMetricsCatalog(r.Context(), lt, params)
+	metrics, err := h.repo.findMetricsCatalog(r.Context(), lt, search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -81,11 +69,4 @@ func (h *Handler) getLandscapeMetrics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-}
-
-func strOrNil(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"strconv"
 
 	"github.com/ExplorViz/telemetry-service/internal/params"
 )
@@ -18,6 +17,13 @@ func NewHandler(r Repository) Handler {
 	return Handler{
 		repo: r,
 	}
+}
+
+// Maps the values of the "sortBy" parameter to the orderings they select.
+var sortings = map[string]searchSorting{
+	"newest":   sortNewest,
+	"oldest":   sortOldest,
+	"duration": sortDuration,
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -34,69 +40,37 @@ func (h *Handler) getLandscapeTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
+	search := traceSearchParams{
+		FromUnixNano: q.OptUint("from"),
+		ToUnixNano:   q.OptUint("to"),
+		ServiceName:  q.OptString("serviceName"),
+		TelemetryKey: q.OptString("telemetryKey"),
+		CommitHash:   q.OptString("commit"),
+		Limit:        q.OptUint("limit"),
+		SortBy:       params.EnumOr(q, "sortBy", sortNewest, sortings),
+	}
 
-	limit, err := params.ParseLimit(query)
-	if err != nil {
+	// The duration of the last seen trace is only needed to continue a search that is sorted by duration.
+	cursorParams := []string{"cursorId", "cursorTimestamp"}
+	if search.SortBy == sortDuration {
+		cursorParams = append(cursorParams, "cursorDuration")
+	}
+
+	if q.AllOrNone(cursorParams...) {
+		search.Cursor = &traceSearchCursor{
+			TraceID:   q.String("cursorId"),
+			Timestamp: q.Uint("cursorTimestamp", 0),
+			Duration:  q.Uint("cursorDuration", 0),
+		}
+	}
+
+	if err := q.Err(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	params := traceSearchParams{
-		FromUnixNano: parseUintOrNil(query.Get("from")),
-		ToUnixNano:   parseUintOrNil(query.Get("to")),
-		ServiceName:  strOrNil(query.Get("serviceName")),
-		TelemetryKey: strOrNil(query.Get("telemetryKey")),
-		CommitHash:   strOrNil(query.Get("commit")),
-		Limit:        limit,
-	}
-
-	switch sortBy := query.Get("sortBy"); sortBy {
-	case "", "newest":
-		params.SortBy = sortNewest
-	case "oldest":
-		params.SortBy = sortOldest
-	case "duration":
-		params.SortBy = sortDuration
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "sortBy"`, sortBy), http.StatusBadRequest)
-		return
-	}
-
-	cursorID := query.Get("cursorId")
-	cursorTs := query.Get("cursorTimestamp")
-	cursorDuration := query.Get("cursorDuration")
-
-	// The duration of the last seen trace is only needed to continue a search that is sorted by duration.
-	needsDuration := params.SortBy == sortDuration
-
-	if cursorID != "" && cursorTs != "" && (cursorDuration != "" || !needsDuration) {
-		var parsedTs uint64
-		var err error
-		if parsedTs, err = strconv.ParseUint(cursorTs, 10, 64); err != nil {
-			http.Error(w, "Cursor timestamp is not valid uint64", http.StatusBadRequest)
-			return
-		}
-
-		var parsedDuration uint64
-		if cursorDuration != "" {
-			if parsedDuration, err = strconv.ParseUint(cursorDuration, 10, 64); err != nil {
-				http.Error(w, "Cursor duration is not valid uint64", http.StatusBadRequest)
-				return
-			}
-		}
-
-		params.Cursor = &traceSearchCursor{
-			TraceID:   cursorID,
-			Timestamp: parsedTs,
-			Duration:  parsedDuration,
-		}
-	} else if cursorID != "" || cursorTs != "" || cursorDuration != "" {
-		http.Error(w, "Provided some, but not all cursor values", http.StatusBadRequest)
-		return
-	}
-
-	traces, err := h.repo.findLandscapeTraces(r.Context(), lt, params)
+	traces, err := h.repo.findLandscapeTraces(r.Context(), lt, search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -115,70 +89,36 @@ func (h *Handler) getLandscapeSpans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
+	search := spanSearchParams{
+		SearchString:      q.OptString("searchString"),
+		IncludeAttribKeys: q.Bool("includeAttributeKeys"),
+		IncludeAttribVals: q.Bool("includeAttributeValues"),
+		TelemetryKey:      q.OptString("telemetryKey"),
+		ServiceName:       q.OptString("serviceName"),
+		Kind:              q.OptString("kind"),
+		TraceID:           q.OptString("traceId"),
+		FromUnixNano:      q.OptUint("from"),
+		ToUnixNano:        q.OptUint("to"),
+		CommitHash:        q.OptString("commit"),
+		Limit:             q.OptUint("limit"),
+		SortBy:            params.EnumOr(q, "sortBy", sortNewest, sortings),
+	}
 
-	limit, err := params.ParseLimit(query)
-	if err != nil {
+	if q.AllOrNone("cursorId", "cursorTimestamp", "cursorDuration") {
+		search.Cursor = &spanSearchCursor{
+			SpanID:    q.String("cursorId"),
+			Timestamp: q.Uint("cursorTimestamp", 0),
+			Duration:  q.Uint("cursorDuration", 0),
+		}
+	}
+
+	if err := q.Err(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	params := spanSearchParams{
-		SearchString:      strOrNil(query.Get("searchString")),
-		IncludeAttribKeys: query.Get("includeAttributeKeys") != "",
-		IncludeAttribVals: query.Get("includeAttributeValues") != "",
-		TelemetryKey:      strOrNil(query.Get("telemetryKey")),
-		ServiceName:       strOrNil(query.Get("serviceName")),
-		Kind:              strOrNil(query.Get("kind")),
-		TraceID:           strOrNil(query.Get("traceId")),
-		FromUnixNano:      parseUintOrNil(query.Get("from")),
-		ToUnixNano:        parseUintOrNil(query.Get("to")),
-		CommitHash:        strOrNil(query.Get("commit")),
-		Limit:             limit,
-	}
-
-	switch sortBy := query.Get("sortBy"); sortBy {
-	case "", "newest":
-		params.SortBy = sortNewest
-	case "oldest":
-		params.SortBy = sortOldest
-	case "duration":
-		params.SortBy = sortDuration
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "sortBy"`, sortBy), http.StatusBadRequest)
-		return
-	}
-
-	cursorID := query.Get("cursorId")
-	cursorTs := query.Get("cursorTimestamp")
-	cursorDuration := query.Get("cursorDuration")
-
-	if cursorID != "" && cursorTs != "" && cursorDuration != "" {
-		var err error
-
-		var parsedTs uint64
-		if parsedTs, err = strconv.ParseUint(cursorTs, 10, 64); err != nil {
-			http.Error(w, "Cursor timestamp is not valid uint64", http.StatusBadRequest)
-			return
-		}
-
-		var parsedDuration uint64
-		if parsedDuration, err = strconv.ParseUint(cursorDuration, 10, 64); err != nil {
-			http.Error(w, "Cursor duration is not valid uint64", http.StatusBadRequest)
-			return
-		}
-
-		params.Cursor = &spanSearchCursor{
-			SpanID:    cursorID,
-			Timestamp: parsedTs,
-			Duration:  parsedDuration,
-		}
-	} else if cursorID != "" || cursorTs != "" || cursorDuration != "" {
-		http.Error(w, "Provided some, but not all cursor values", http.StatusBadRequest)
-		return
-	}
-
-	spans, err := h.repo.findLandscapeSpans(r.Context(), lt, params)
+	spans, err := h.repo.findLandscapeSpans(r.Context(), lt, search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -197,34 +137,19 @@ func (h *Handler) getCommunicationSpans(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
 
-	from, err := strconv.ParseUint(query.Get("from"), 10, 64)
-	if err != nil {
-		from = 0
-	}
-
-	to, err := strconv.ParseUint(query.Get("to"), 10, 64)
-	if err != nil {
-		to = math.MaxUint64
-	}
-
-	commit := query.Get("commit")
+	from := q.Uint("from", 0)
+	to := q.Uint("to", math.MaxUint64)
+	commit := q.String("commit")
 
 	// A limit of zero does not restrict the number of spans.
-	var limit uint64
-	parsedLimit, err := params.ParseLimit(query)
-	if err != nil {
+	limit := q.Uint("limit", 0)
+	offset := q.Uint("offset", 0)
+
+	if err := q.Err(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
-	}
-	if parsedLimit != nil {
-		limit = *parsedLimit
-	}
-
-	offset, err := strconv.ParseUint(query.Get("offset"), 10, 64)
-	if err != nil {
-		offset = 0
 	}
 
 	var sreqs []commSpansRequest
@@ -247,6 +172,7 @@ func (h *Handler) getCommunicationSpans(w http.ResponseWriter, r *http.Request) 
 			Pairs: []SpanPair{},
 		}
 	} else {
+		var err error
 		if cs, err = h.repo.findCommunicationSpans(r.Context(), lt, sreqs, from, to, commit, limit, offset); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -275,19 +201,4 @@ func (h *Handler) deleteTraceData(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-}
-
-func strOrNil(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
-func parseUintOrNil(s string) *uint64 {
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return nil
-	}
-	return &v
 }

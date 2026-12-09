@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -28,19 +29,16 @@ func (h *Handler) getFuncs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
 
-	from, err := strconv.ParseUint(query.Get("from"), 10, 64)
-	if err != nil {
-		from = 0
+	from := q.Uint("from", 0)
+	to := q.Uint("to", math.MaxUint64)
+	commit := q.String("commit")
+
+	if err := q.Err(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
-
-	to, err := strconv.ParseUint(query.Get("to"), 10, 64)
-	if err != nil {
-		to = math.MaxUint64
-	}
-
-	commit := query.Get("commit")
 
 	var freqs []funcRequest
 	if err := json.NewDecoder(r.Body).Decode(&freqs); err != nil {

@@ -3,8 +3,9 @@ package timestamp
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"time"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -17,39 +18,39 @@ func NewHandler(r Repository) Handler {
 	}
 }
 
+// Size of the buckets into which timestamps are grouped unless the request specifies one.
+const defaultBucketSize = 10 * time.Second
+
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v3/landscapes/{landscapeToken}/timestamps", h.getTimestamps)
 }
 
 func (h *Handler) getTimestamps(w http.ResponseWriter, r *http.Request) {
-	newest, err := strconv.ParseUint(r.URL.Query().Get("newest"), 10, 64)
-	if err != nil {
-		newest = 0
+	q := params.New(r.URL.Query())
+
+	newest := q.Uint("newest", 0)
+	oldest := q.Uint("oldest", 0)
+	commit := q.String("commit")
+
+	// The bucket size is given in milliseconds.
+	bucketSize := q.Uint("size", uint64(defaultBucketSize.Milliseconds()))
+
+	if err := q.Err(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
-	oldest, err := strconv.ParseUint(r.URL.Query().Get("oldest"), 10, 64)
-	if err != nil {
-		oldest = 0
-	}
-
-	bucketSize, err := strconv.ParseUint(r.URL.Query().Get("size"), 10, 64)
-	if err != nil {
-		duration := time.Duration(10) * time.Second
-		bucketSize = uint64(duration.Nanoseconds())
-	} else if bucketSize == 0 {
+	if bucketSize == 0 {
 		http.Error(w, `Parameter "size" must be greater than zero`, http.StatusBadRequest)
 		return
-	} else {
-		bucketSize *= 1_000_000 // Milliseconds to nanoseconds
 	}
+	bucketSize *= uint64(time.Millisecond.Nanoseconds())
 
 	lt := r.PathValue("landscapeToken")
 	if lt == "" {
 		http.Error(w, "Missing or invalid landscape token in path parameter", http.StatusBadRequest)
 		return
 	}
-
-	commit := r.URL.Query().Get("commit")
 
 	ts, err := h.repo.findTimestamps(r.Context(), lt, newest, oldest, bucketSize, commit)
 	if err != nil {

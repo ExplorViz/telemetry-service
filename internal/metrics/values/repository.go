@@ -38,11 +38,9 @@ const (
 	AggregationMaximum
 )
 
-// findSumMetricValues searches the database for values of a metric with point kind "sum" in the given landscape.
-// The metric and window over which to collect values is specified by the provided [MetricValuesRequest].
-func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken string, req MetricValuesRequest) (SumMetricValues, error) {
+// seriesConditions returns the WHERE conditions that select the time series of the requested metric, along with their parameters.
+func seriesConditions(landscapeToken string, req MetricValuesRequest) (string, []any) {
 	queryParams := make([]any, 0, 4)
-
 	var conditions strings.Builder
 
 	conditions.WriteString("ExplorvizTokenId = @landscapeToken AND MetricName = @metricName")
@@ -62,41 +60,50 @@ func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken str
 		queryParams = append(queryParams, clickhouse.Named("telemetryKey", req.TelemetryKey))
 	}
 
-	var windowSize string
-	var binningSize string
-	switch req.Window {
-	case Window1H:
-		windowSize = "1 HOUR"
-		binningSize = "15 SECOND"
-	case Window4H:
-		windowSize = "4 HOUR"
-		binningSize = "1 MINUTE"
-	case Window24H:
-		windowSize = "24 HOUR"
-		binningSize = "6 MINUTE"
-	default:
-		slog.Error("received invalid window size, defaulting to 1h", "Window", req.Window)
-		windowSize = "1 HOUR"
-		binningSize = "15 SECOND"
-	}
+	return conditions.String(), queryParams
+}
 
-	var aggregationFunc string
-	switch req.Aggregation {
-	case AggregationAverage:
-		aggregationFunc = "avg"
-	case AggregationSum:
-		aggregationFunc = "sum"
-	case AggregationMinimum:
-		aggregationFunc = "min"
-	case AggregationMaximum:
-		aggregationFunc = "max"
+// intervals returns the size of the window and of the bins into which its values are grouped, as SQL intervals.
+func (w MetricsWindow) intervals() (windowSize string, binningSize string) {
+	switch w {
+	case Window1H:
+		return "1 HOUR", "15 SECOND"
+	case Window4H:
+		return "4 HOUR", "1 MINUTE"
+	case Window24H:
+		return "24 HOUR", "6 MINUTE"
+	default:
+		slog.Error("received invalid window size, defaulting to 1h", "Window", w)
+		return "1 HOUR", "15 SECOND"
 	}
+}
+
+// sqlFunc returns the name of the SQL aggregate function that performs the aggregation.
+func (a MetricsAggregation) sqlFunc() string {
+	switch a {
+	case AggregationSum:
+		return "sum"
+	case AggregationMinimum:
+		return "min"
+	case AggregationMaximum:
+		return "max"
+	default:
+		return "avg"
+	}
+}
+
+// findSumMetricValues searches the database for values of a metric with point kind "sum" in the given landscape.
+// The metric and window over which to collect values is specified by the provided [MetricValuesRequest].
+func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken string, req MetricValuesRequest) (SumMetricValues, error) {
+	conditions, queryParams := seriesConditions(landscapeToken, req)
+	windowSize, binningSize := req.Window.intervals()
+	aggregationFunc := req.Aggregation.sqlFunc()
 
 	query := `
 		WITH (
 			SELECT max(TimeUnix)
 			FROM otel_metrics_sum
-			WHERE ` + conditions.String() + `
+			WHERE ` + conditions + `
 		) AS latest_timestamp
 		SELECT
 			` + aggregationFunc + `(TimeSeriesValue) AS Value,
@@ -109,7 +116,7 @@ func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken str
 			WHERE
 				TimeUnix >= latest_timestamp - INTERVAL ` + windowSize + `
 				AND TimeUnix <= latest_timestamp
-				AND ` + conditions.String() + `
+				AND ` + conditions + `
 			// Group by time bin and time series identity, since points from different
 			// time series (e.g. for different service instances) should not be conflated
 			GROUP BY TimeBinned, ScopeName, ScopeVersion, ResourceAttributes, Attributes
@@ -143,62 +150,15 @@ func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken str
 // findGaugeMetricValues searches the database for values of a metric with point kind "gauge" in the given landscape.
 // The metric and window over which to collect values is specified by the provided [MetricValuesRequest].
 func (r *Repository) findGaugeMetricValues(ctx context.Context, landscapeToken string, req MetricValuesRequest) (GaugeMetricValues, error) {
-	queryParams := make([]any, 0, 4)
-
-	var conditions strings.Builder
-
-	conditions.WriteString("ExplorvizTokenId = @landscapeToken AND MetricName = @metricName")
-	queryParams = append(
-		queryParams,
-		clickhouse.Named("landscapeToken", landscapeToken),
-		clickhouse.Named("metricName", req.Name),
-	)
-
-	if req.ServiceName != "" {
-		conditions.WriteString(" AND firstNonDefault(ExplorvizServiceName, ServiceName) = @serviceName")
-		queryParams = append(queryParams, clickhouse.Named("serviceName", req.ServiceName))
-	}
-
-	if req.TelemetryKey != "" {
-		conditions.WriteString(" AND ExplorvizTelemetryKey = @telemetryKey")
-		queryParams = append(queryParams, clickhouse.Named("telemetryKey", req.TelemetryKey))
-	}
-
-	var windowSize string
-	var binningSize string
-	switch req.Window {
-	case Window1H:
-		windowSize = "1 HOUR"
-		binningSize = "15 SECOND"
-	case Window4H:
-		windowSize = "4 HOUR"
-		binningSize = "1 MINUTE"
-	case Window24H:
-		windowSize = "24 HOUR"
-		binningSize = "6 MINUTE"
-	default:
-		slog.Error("received invalid window size, defaulting to 1h", "Window", req.Window)
-		windowSize = "1 HOUR"
-		binningSize = "15 SECOND"
-	}
-
-	var aggregationFunc string
-	switch req.Aggregation {
-	case AggregationAverage:
-		aggregationFunc = "avg"
-	case AggregationSum:
-		aggregationFunc = "sum"
-	case AggregationMinimum:
-		aggregationFunc = "min"
-	case AggregationMaximum:
-		aggregationFunc = "max"
-	}
+	conditions, queryParams := seriesConditions(landscapeToken, req)
+	windowSize, binningSize := req.Window.intervals()
+	aggregationFunc := req.Aggregation.sqlFunc()
 
 	query := `
 		WITH (
 			SELECT max(TimeUnix)
 			FROM otel_metrics_gauge
-			WHERE ` + conditions.String() + `
+			WHERE ` + conditions + `
 		) AS latest_timestamp
 		SELECT
 			` + aggregationFunc + `(Value) AS Value,
@@ -207,7 +167,7 @@ func (r *Repository) findGaugeMetricValues(ctx context.Context, landscapeToken s
 		WHERE
 			TimeUnix >= latest_timestamp - INTERVAL ` + windowSize + `
 			AND TimeUnix <= latest_timestamp
-			AND ` + conditions.String() + `
+			AND ` + conditions + `
 		GROUP BY TimeUnixMilli
 		ORDER BY TimeUnixMilli`
 
@@ -237,26 +197,7 @@ func (r *Repository) findGaugeMetricValues(ctx context.Context, landscapeToken s
 // findHistogramMetricValues searches the database for values of a metric with point kind "histogram" in the given landscape.
 // The metric and window over which to collect values is specified by the provided [MetricValuesRequest].
 func (r *Repository) findHistogramMetricValue(ctx context.Context, landscapeToken string, req MetricValuesRequest) (HistogramMetricValues, error) {
-	queryParams := make([]any, 0, 4)
-
-	var conditions strings.Builder
-
-	conditions.WriteString("ExplorvizTokenId = @landscapeToken AND MetricName = @metricName")
-	queryParams = append(
-		queryParams,
-		clickhouse.Named("landscapeToken", landscapeToken),
-		clickhouse.Named("metricName", req.Name),
-	)
-
-	if req.ServiceName != "" {
-		conditions.WriteString(" AND firstNonDefault(ExplorvizServiceName, ServiceName) = @serviceName")
-		queryParams = append(queryParams, clickhouse.Named("serviceName", req.ServiceName))
-	}
-
-	if req.TelemetryKey != "" {
-		conditions.WriteString(" AND ExplorvizTelemetryKey = @telemetryKey")
-		queryParams = append(queryParams, clickhouse.Named("telemetryKey", req.TelemetryKey))
-	}
+	conditions, queryParams := seriesConditions(landscapeToken, req)
 
 	type HistogramValuesResult struct {
 		Bounds     []float64
@@ -273,7 +214,7 @@ func (r *Repository) findHistogramMetricValue(ctx context.Context, landscapeToke
 				argMax(Count, TimeUnix) AS Count,
 				argMax(Sum, TimeUnix) AS Sum
 			FROM otel_metrics_histogram
-			WHERE ` + conditions.String() + `
+			WHERE ` + conditions + `
 			GROUP BY ScopeName, ScopeVersion, ResourceAttributes, Attributes
 		)
 

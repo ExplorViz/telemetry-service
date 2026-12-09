@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -28,13 +29,13 @@ func (h *Handler) getEntityMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params, err := parseSearchParams(r)
+	search, err := parseSearchParams(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	summary, err := h.repo.findEntityMetrics(r.Context(), lt, params)
+	summary, err := h.repo.findEntityMetrics(r.Context(), lt, search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -47,37 +48,21 @@ func (h *Handler) getEntityMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseSearchParams(r *http.Request) (searchParams, error) {
-	query := r.URL.Query()
+	q := params.New(r.URL.Query())
 
-	from, err := parseTimestamp(query.Get("from"), "from")
-	if err != nil {
+	search := searchParams{
+		FromUnixNano: q.OptUint("from"),
+		ToUnixNano:   q.OptUint("to"),
+		CommitHash:   q.String("commit"),
+	}
+
+	if err := q.Err(); err != nil {
 		return searchParams{}, err
 	}
 
-	to, err := parseTimestamp(query.Get("to"), "to")
-	if err != nil {
-		return searchParams{}, err
-	}
-
-	if from != nil && to != nil && *from > *to {
+	if search.FromUnixNano != nil && search.ToUnixNano != nil && *search.FromUnixNano > *search.ToUnixNano {
 		return searchParams{}, fmt.Errorf(`parameter "from" must not be greater than parameter "to"`)
 	}
 
-	return searchParams{
-		FromUnixNano: from,
-		ToUnixNano:   to,
-		CommitHash:   query.Get("commit"),
-	}, nil
-}
-
-// parseTimestamp parses an optional timestamp given in nanoseconds since Unix epoch.
-func parseTimestamp(s string, name string) (*uint64, error) {
-	if s == "" {
-		return nil, nil
-	}
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf(`invalid value %s for parameter "%s"`, s, name)
-	}
-	return &v, nil
+	return search, nil
 }

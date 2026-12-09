@@ -2,8 +2,9 @@ package values
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -16,6 +17,36 @@ func NewHandler(r Repository) Handler {
 	}
 }
 
+type pointKind int
+
+const (
+	pointKindSum pointKind = iota
+	pointKindGauge
+	pointKindHistogram
+)
+
+// Map the values of the query parameters to the options they select.
+var (
+	windows = map[string]MetricsWindow{
+		"1h":  Window1H,
+		"4h":  Window4H,
+		"24h": Window24H,
+	}
+
+	aggregations = map[string]MetricsAggregation{
+		"avg": AggregationAverage,
+		"sum": AggregationSum,
+		"min": AggregationMinimum,
+		"max": AggregationMaximum,
+	}
+
+	pointKinds = map[string]pointKind{
+		"sum":       pointKindSum,
+		"gauge":     pointKindGauge,
+		"histogram": pointKindHistogram,
+	}
+)
+
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v3/landscapes/{landscapeToken}/metric", h.getMetricValues)
 }
@@ -27,52 +58,31 @@ func (h *Handler) getMetricValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := r.URL.Query()
-	params := MetricValuesRequest{
-		Name:         query.Get("name"),
-		ServiceName:  query.Get("service"),
-		TelemetryKey: query.Get("telemetryKey"),
+	q := params.New(r.URL.Query())
+	req := MetricValuesRequest{
+		Name:         q.String("name"),
+		ServiceName:  q.String("service"),
+		TelemetryKey: q.String("telemetryKey"),
+		Window:       params.EnumOr(q, "window", Window1H, windows),
+		Aggregation:  params.Enum(q, "aggregation", aggregations),
 	}
+	kind := params.Enum(q, "pointKind", pointKinds)
 
-	switch window := query.Get("window"); window {
-	case "", "1h":
-		params.Window = Window1H
-	case "4h":
-		params.Window = Window4H
-	case "24h":
-		params.Window = Window24H
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "window"`, window), http.StatusBadRequest)
-		return
-	}
-
-	switch aggregation := query.Get("aggregation"); aggregation {
-	case "avg":
-		params.Aggregation = AggregationAverage
-	case "sum":
-		params.Aggregation = AggregationSum
-	case "min":
-		params.Aggregation = AggregationMinimum
-	case "max":
-		params.Aggregation = AggregationMaximum
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "aggregation"`, aggregation), http.StatusBadRequest)
+	if err := q.Err(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	var vals any
 	var err error
 
-	switch pointKind := query.Get("pointKind"); pointKind {
-	case "sum":
-		vals, err = h.repo.findSumMetricValues(r.Context(), lt, params)
-	case "gauge":
-		vals, err = h.repo.findGaugeMetricValues(r.Context(), lt, params)
-	case "histogram":
-		vals, err = h.repo.findHistogramMetricValue(r.Context(), lt, params)
-	default:
-		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "pointKind"`, pointKind), http.StatusBadRequest)
-		return
+	switch kind {
+	case pointKindSum:
+		vals, err = h.repo.findSumMetricValues(r.Context(), lt, req)
+	case pointKindGauge:
+		vals, err = h.repo.findGaugeMetricValues(r.Context(), lt, req)
+	case pointKindHistogram:
+		vals, err = h.repo.findHistogramMetricValue(r.Context(), lt, req)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
