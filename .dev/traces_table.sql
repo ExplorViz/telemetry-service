@@ -1,5 +1,6 @@
 -- Modified version of the schema from the ClickHouse exporter:
 -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/clickhouseexporter/internal/sqltemplates/traces_table.sql
+
 CREATE TABLE IF NOT EXISTS otel_traces (
     Timestamp DateTime64(9) CODEC(Delta, ZSTD(1)),
     TraceId String CODEC(ZSTD(1)),
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS otel_traces (
 
     -- Materialized columns for ExplorViz
     Timestamp_ns Int64 MATERIALIZED toUnixTimestamp64Nano(Timestamp),
+    CommitHash String MATERIALIZED SpanAttributes['vcs.ref.head.revision'],
     ExplorvizEntityId String MATERIALIZED SpanAttributes['explorviz.entity.id'],
     ExplorvizTelemetryKey String MATERIALIZED SpanAttributes['explorviz.entity.telemetrykey'],
     ExplorvizServiceName String MATERIALIZED SpanAttributes['explorviz.service.name'],
