@@ -5,6 +5,7 @@ include:
 variables:
   GO_DOCKER_VERSION: "1.26"
   GOLANGCI_LINT_VERSION: "v2.12"
+  CLICKHOUSE_VERSION: "26.7"
 
 default:
   tags:
@@ -63,6 +64,14 @@ test:
   image: "golang:${GO_DOCKER_VERSION}"
   extends: .go-cache
   stage: test
+  # The repositories are tested against a ClickHouse instance with the schema of the .dev directory
+  services:
+    - name: "clickhouse/clickhouse-server:${CLICKHOUSE_VERSION}"
+      alias: clickhouse
+      variables:
+        CLICKHOUSE_SKIP_USER_SETUP: "1"
+  variables:
+    EXPLORVIZ_TEST_DB_ADDR: "clickhouse:9000"
   script:
     - go test -v -race ./...
 

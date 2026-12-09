@@ -41,11 +41,19 @@ chctl local client --host localhost --port 19000
 
 ### Testing
 
-Be sure to write tests for new code and ensure that existing tests pass. You can run all tests using:
+Be sure to write tests for new code and ensure that existing tests pass. You can run the tests using:
 
 ```shell
 go test ./...
 ```
+
+The tests of the database queries need a ClickHouse instance and are skipped by the command above. To run them as well, start the Docker compose stack in the [.dev](./.dev) directory (or the ExplorViz software stack) and pass the address of its ClickHouse instance:
+
+```shell
+EXPLORVIZ_TEST_DB_ADDR=localhost:19000 go test ./...
+```
+
+Each test creates its own temporary database from the table definitions in the [.dev](./.dev) directory, so your existing data is not touched. These definitions are copies of the [schema in the Deployment repository](https://github.com/ExplorViz/deployment/tree/main/docker/compose/configurations/clickhouse) and must be kept in sync with it.
 
 ### Installing Git hooks
 

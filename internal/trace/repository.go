@@ -432,39 +432,42 @@ func (r *Repository) findCommunicationSpans(
 				AND c.SpanAttributes['vcs.ref.head.revision'] = @commit
 		)
 
-		SELECT
-			TraceId AS TraceID,
-			ChildSpanId AS SpanID,
-			ParentSpanId AS ParentSpanID,
-			ChildSpanName AS Name,
-			ChildSpanKind AS Kind,
-			ChildTelemetryKey AS TelemetryKey,
-			ChildServiceName AS ServiceName,
-			ChildScopeName AS InstrumentationScope,
-			ChildStartTime AS StartUnixNano,
-			ChildEndTime AS EndUnixNano,
-			ChildSpanAttributes AS SpanAttribs,
-			ChildResourceAttributes AS ResourceAttribs
-		FROM comms
+		// The spans are selected in a subquery, as ordering and limit would otherwise only apply to the last query of the union
+		SELECT *
+		FROM (
+			SELECT
+				TraceId AS TraceID,
+				ChildSpanId AS SpanID,
+				ParentSpanId AS ParentSpanID,
+				ChildSpanName AS Name,
+				ChildSpanKind AS Kind,
+				ChildTelemetryKey AS TelemetryKey,
+				ChildServiceName AS ServiceName,
+				ChildScopeName AS InstrumentationScope,
+				ChildStartTime AS StartUnixNano,
+				ChildEndTime AS EndUnixNano,
+				ChildSpanAttributes AS SpanAttribs,
+				ChildResourceAttributes AS ResourceAttribs
+			FROM comms
 
-		UNION DISTINCT
+			UNION DISTINCT
 
-		SELECT
-			TraceId AS TraceID,
-			ParentSpanId AS SpanID,
-			ParentParentSpanId AS ParentSpanID,
-			ParentSpanName AS Name,
-			ParentSpanKind AS Kind,
-			ParentTelemetryKey AS TelemetryKey,
-			ParentServiceName AS ServiceName,
-			ParentScopeName AS InstrumentationScope,
-			ParentStartTime AS StartUnixNano,
-			ParentEndTime AS EndUnixNano,
-			ParentSpanAttributes AS SpanAttribs,
-			ParentResourceAttributes AS ResourceAttribs
-		FROM comms
-
-		ORDER BY StartUnixNano ASC
+			SELECT
+				TraceId AS TraceID,
+				ParentSpanId AS SpanID,
+				ParentParentSpanId AS ParentSpanID,
+				ParentSpanName AS Name,
+				ParentSpanKind AS Kind,
+				ParentTelemetryKey AS TelemetryKey,
+				ParentServiceName AS ServiceName,
+				ParentScopeName AS InstrumentationScope,
+				ParentStartTime AS StartUnixNano,
+				ParentEndTime AS EndUnixNano,
+				ParentSpanAttributes AS SpanAttribs,
+				ParentResourceAttributes AS ResourceAttribs
+			FROM comms
+		)
+		ORDER BY StartUnixNano ASC, SpanID ASC
 		`+queryLimit, params...)
 	if err != nil {
 		return CommSpans{}, err

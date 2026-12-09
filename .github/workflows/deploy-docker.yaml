@@ -17,6 +17,21 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # The repositories are tested against a ClickHouse instance with the schema of the .dev directory
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.7
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      EXPLORVIZ_TEST_DB_ADDR: localhost:9000
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
