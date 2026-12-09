@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -30,6 +32,18 @@ func (h *Handler) getLandscapeLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
+
+	// A limit of zero does not restrict the number of logs.
+	var limit uint64
+	parsedLimit, err := params.ParseLimit(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if parsedLimit != nil {
+		limit = *parsedLimit
+	}
+
 	params := LogSearchParams{
 		MessageBody:       strOrNil(query.Get("messageBody")),
 		IncludeAttribKeys: query.Get("includeAttributeKeys") == "true",
@@ -56,11 +70,6 @@ func (h *Handler) getLandscapeLogs(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, fmt.Sprintf(`Invalid value %s for parameter "sortBy"`, sortBy), http.StatusBadRequest)
 		return
-	}
-
-	limit, err := strconv.ParseUint(query.Get("limit"), 10, 64)
-	if err != nil {
-		limit = 0
 	}
 
 	cursorID := query.Get("cursorId")

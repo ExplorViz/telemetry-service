@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -33,13 +35,20 @@ func (h *Handler) getLandscapeTraces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
+
+	limit, err := params.ParseLimit(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	params := traceSearchParams{
 		FromUnixNano: parseUintOrNil(query.Get("from")),
 		ToUnixNano:   parseUintOrNil(query.Get("to")),
 		ServiceName:  strOrNil(query.Get("serviceName")),
 		TelemetryKey: strOrNil(query.Get("telemetryKey")),
 		CommitHash:   strOrNil(query.Get("commit")),
-		Limit:        parseUintOrNil(query.Get("limit")),
+		Limit:        limit,
 	}
 
 	switch sortBy := query.Get("sortBy"); sortBy {
@@ -56,20 +65,33 @@ func (h *Handler) getLandscapeTraces(w http.ResponseWriter, r *http.Request) {
 
 	cursorID := query.Get("cursorId")
 	cursorTs := query.Get("cursorTimestamp")
+	cursorDuration := query.Get("cursorDuration")
 
-	if cursorID != "" && cursorTs != "" {
+	// The duration of the last seen trace is only needed to continue a search that is sorted by duration.
+	needsDuration := params.SortBy == sortDuration
+
+	if cursorID != "" && cursorTs != "" && (cursorDuration != "" || !needsDuration) {
 		var parsedTs uint64
 		var err error
 		if parsedTs, err = strconv.ParseUint(cursorTs, 10, 64); err != nil {
-			http.Error(w, "Cursor timestamp is not valid Uint64", http.StatusBadRequest)
+			http.Error(w, "Cursor timestamp is not valid uint64", http.StatusBadRequest)
 			return
+		}
+
+		var parsedDuration uint64
+		if cursorDuration != "" {
+			if parsedDuration, err = strconv.ParseUint(cursorDuration, 10, 64); err != nil {
+				http.Error(w, "Cursor duration is not valid uint64", http.StatusBadRequest)
+				return
+			}
 		}
 
 		params.Cursor = &traceSearchCursor{
 			TraceID:   cursorID,
 			Timestamp: parsedTs,
+			Duration:  parsedDuration,
 		}
-	} else if cursorID != "" || cursorTs != "" {
+	} else if cursorID != "" || cursorTs != "" || cursorDuration != "" {
 		http.Error(w, "Provided some, but not all cursor values", http.StatusBadRequest)
 		return
 	}
@@ -94,6 +116,13 @@ func (h *Handler) getLandscapeSpans(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
+
+	limit, err := params.ParseLimit(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	params := spanSearchParams{
 		SearchString:      strOrNil(query.Get("searchString")),
 		IncludeAttribKeys: query.Get("includeAttributeKeys") != "",
@@ -105,7 +134,7 @@ func (h *Handler) getLandscapeSpans(w http.ResponseWriter, r *http.Request) {
 		FromUnixNano:      parseUintOrNil(query.Get("from")),
 		ToUnixNano:        parseUintOrNil(query.Get("to")),
 		CommitHash:        strOrNil(query.Get("commit")),
-		Limit:             parseUintOrNil(query.Get("limit")),
+		Limit:             limit,
 	}
 
 	switch sortBy := query.Get("sortBy"); sortBy {
@@ -182,9 +211,15 @@ func (h *Handler) getCommunicationSpans(w http.ResponseWriter, r *http.Request) 
 
 	commit := query.Get("commit")
 
-	limit, err := strconv.ParseUint(query.Get("limit"), 10, 64)
+	// A limit of zero does not restrict the number of spans.
+	var limit uint64
+	parsedLimit, err := params.ParseLimit(query)
 	if err != nil {
-		limit = 0
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if parsedLimit != nil {
+		limit = *parsedLimit
 	}
 
 	offset, err := strconv.ParseUint(query.Get("offset"), 10, 64)

@@ -21,10 +21,9 @@ func (r Repository) findCommFunctions(
 
 	comms := make([]clickhouse.GroupSet, len(freqs))
 	for i, freq := range freqs {
-		comms[i] = clickhouse.GroupSet{Value: []any{
-			min(freq.SourceTelemetryKey, freq.TargetTelemetryKey),
-			max(freq.SourceTelemetryKey, freq.TargetTelemetryKey),
-		}}
+		// The pairs keep their requested direction, as a function call is forward
+		// if its calling and called entity match the source and target of a pair.
+		comms[i] = clickhouse.GroupSet{Value: []any{freq.SourceTelemetryKey, freq.TargetTelemetryKey}}
 	}
 
 	params := []any{

@@ -36,6 +36,9 @@ func (h *Handler) getTimestamps(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		duration := time.Duration(10) * time.Second
 		bucketSize = uint64(duration.Nanoseconds())
+	} else if bucketSize == 0 {
+		http.Error(w, `Parameter "size" must be greater than zero`, http.StatusBadRequest)
+		return
 	} else {
 		bucketSize *= 1_000_000 // Milliseconds to nanoseconds
 	}

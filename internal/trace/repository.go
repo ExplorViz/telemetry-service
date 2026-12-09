@@ -124,7 +124,7 @@ func (r *Repository) findLandscapeTraces(ctx context.Context, landscapeToken str
 	case sortOldest:
 		ordering += " ORDER BY StartUnixNano ASC, TraceId ASC"
 	case sortDuration:
-		ordering += " ORDER BY EndUnixNano - StartUnixNano DESC, Timestamp_ns DESC, TraceId ASC"
+		ordering += " ORDER BY EndUnixNano - StartUnixNano DESC, StartUnixNano DESC, TraceId ASC"
 	default:
 		slog.Error("Received invalid sorting order", "SortBy", params.SortBy)
 	}

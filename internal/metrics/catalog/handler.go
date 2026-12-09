@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
+
+	"github.com/ExplorViz/telemetry-service/internal/params"
 )
 
 type Handler struct {
@@ -29,6 +30,13 @@ func (h *Handler) getLandscapeMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
+
+	limit, err := params.ParseLimit(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	params := MetricsSearchParams{
 		SearchString:           strOrNil(query.Get("searchString")),
 		IncludeDescription:     query.Get("includeDescription") == "true",
@@ -37,7 +45,7 @@ func (h *Handler) getLandscapeMetrics(w http.ResponseWriter, r *http.Request) {
 		PointKind:              strOrNil(query.Get("pointKind")),
 		ServiceName:            strOrNil(query.Get("serviceName")),
 		TelemetryKey:           strOrNil(query.Get("telemetryKey")),
-		Limit:                  parseUintOrNil(query.Get("limit")),
+		Limit:                  limit,
 	}
 
 	switch sortBy := query.Get("sortBy"); sortBy {
@@ -80,12 +88,4 @@ func strOrNil(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-func parseUintOrNil(s string) *uint64 {
-	v, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return nil
-	}
-	return &v
 }
