@@ -7,6 +7,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"golang.org/x/sync/errgroup"
+
+	"github.com/ExplorViz/telemetry-service/internal/instrumentation"
 )
 
 type Repository struct {
@@ -69,7 +71,7 @@ func (r *Repository) findTimestamps(
 	eg, ctx := errgroup.WithContext(ctx)
 
 	eg.Go(func() error {
-		return r.Conn.Select(ctx, &ts, `
+		query := `
 			WITH
 				intDiv(Timestamp_ns, @bucketSize) * @bucketSize AS bucket
 			SELECT
@@ -86,20 +88,26 @@ func (r *Repository) findTimestamps(
 				AND SpanAttributes['vcs.ref.head.revision'] = @commit
 			GROUP BY bucket
 			ORDER BY bucket;
-		`, params...)
+		`
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_traces", query, params)
+		defer span.End()
+		return r.Conn.Select(ctx, &ts, query, params...)
 	})
 
 	eg.Go(func() error {
-		logParams := append(append([]any{}, params...), clickhouse.Named("minErrorSeverity", uint64(minErrorSeverity)))
-		return r.Conn.Select(ctx, &logRows, `
+		query := `
 			SELECT
 				toInt64(intDiv(Timestamp_ns, @bucketSize) * @bucketSize) AS Bucket,
 				count() AS LogCount,
 				countIf(SeverityNumber >= @minErrorSeverity) AS ErrorLogCount
 			FROM otel_logs
-			WHERE `+bucketConditions+`
+			WHERE ` + bucketConditions + `
 			GROUP BY Bucket
-		`, logParams...)
+		`
+		logParams := append(append([]any{}, params...), clickhouse.Named("minErrorSeverity", uint64(minErrorSeverity)))
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_logs", query, logParams)
+		defer span.End()
+		return r.Conn.Select(ctx, &logRows, query, logParams...)
 	})
 
 	eg.Go(func() error {
@@ -116,15 +124,17 @@ func (r *Repository) findTimestamps(
 				GROUP BY Bucket, MetricName
 			`)
 		}
-
-		return r.Conn.Select(ctx, &metricRows, `
+		query := `
 			SELECT
 				Bucket,
 				count() AS MetricCount,
 				sum(DataPointCount) AS MetricDataPointCount
-			FROM (`+strings.Join(tableQueries, " UNION ALL ")+`)
+			FROM (` + strings.Join(tableQueries, " UNION ALL ") + `)
 			GROUP BY Bucket
-		`, params...)
+		`
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT "+strings.Join(metricTables, " "), query, params)
+		defer span.End()
+		return r.Conn.Select(ctx, &metricRows, query, params...)
 	})
 
 	if err := eg.Wait(); err != nil {
