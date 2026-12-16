@@ -7,6 +7,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/ExplorViz/telemetry-service/internal/instrumentation"
 )
 
 type Repository struct {
@@ -126,6 +128,9 @@ func (r *Repository) findSumMetricValues(ctx context.Context, landscapeToken str
 
 	points := []SumMetricPoint{}
 
+	span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_metrics_sum", query, queryParams)
+	defer span.End()
+
 	err := r.Conn.Select(ctx, &points, query, queryParams...)
 	if err != nil {
 		return SumMetricValues{}, err
@@ -172,6 +177,9 @@ func (r *Repository) findGaugeMetricValues(ctx context.Context, landscapeToken s
 		ORDER BY TimeUnixMilli`
 
 	points := []GaugeMetricPoint{}
+
+	span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_metrics_gauge", query, queryParams)
+	defer span.End()
 
 	err := r.Conn.Select(ctx, &points, query, queryParams...)
 	if err != nil {
@@ -226,6 +234,10 @@ func (r *Repository) findHistogramMetricValue(ctx context.Context, landscapeToke
 		FROM latest_points_per_series;`
 
 	res := HistogramValuesResult{}
+
+	span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_metrics_histogram", query, queryParams)
+	defer span.End()
+
 	if err := r.Conn.QueryRow(ctx, query, queryParams...).ScanStruct(&res); err != nil {
 		return HistogramMetricValues{}, err
 	}

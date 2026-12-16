@@ -8,6 +8,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"golang.org/x/sync/errgroup"
+
+	"github.com/ExplorViz/telemetry-service/internal/instrumentation"
 )
 
 type Repository struct {
@@ -71,7 +73,7 @@ func (r *Repository) findEntityMetrics(ctx context.Context, landscapeToken strin
 
 	eg.Go(func() error {
 		conditions, queryParams := buildConditions(landscapeToken, params, "SpanAttributes['vcs.ref.head.revision']")
-		return r.Conn.Select(ctx, &spanRows, `
+		query := `
 			SELECT
 				ExplorvizTelemetryKey AS TelemetryKey,
 				toFloat64(count()) AS SpanCount,
@@ -79,23 +81,29 @@ func (r *Repository) findEntityMetrics(ctx context.Context, landscapeToken strin
 				toFloat64(countIf(StatusCode = 'Error')) AS ErrorSpanCount,
 				avg(Duration) / 1e6 AS AverageSpanDuration
 			FROM otel_traces
-			WHERE `+conditions+`
+			WHERE ` + conditions + `
 			GROUP BY ExplorvizTelemetryKey
-		`, queryParams...)
+		`
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_traces", query, queryParams)
+		defer span.End()
+		return r.Conn.Select(ctx, &spanRows, query, queryParams...)
 	})
 
 	eg.Go(func() error {
 		conditions, queryParams := buildConditions(landscapeToken, params, "CommitHash")
 		queryParams = append(queryParams, clickhouse.Named("minErrorSeverity", uint64(minErrorSeverity)))
-		return r.Conn.Select(ctx, &logRows, `
+		query := `
 			SELECT
 				ExplorvizTelemetryKey AS TelemetryKey,
 				toFloat64(count()) AS LogCount,
 				toFloat64(countIf(SeverityNumber >= @minErrorSeverity)) AS ErrorLogCount
 			FROM otel_logs
-			WHERE `+conditions+`
+			WHERE ` + conditions + `
 			GROUP BY ExplorvizTelemetryKey
-		`, queryParams...)
+		`
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_logs", query, queryParams)
+		defer span.End()
+		return r.Conn.Select(ctx, &logRows, query, queryParams...)
 	})
 
 	eg.Go(func() error {
@@ -115,14 +123,18 @@ func (r *Repository) findEntityMetrics(ctx context.Context, landscapeToken strin
 			`)
 		}
 
-		return r.Conn.Select(ctx, &metricRows, `
+		query := `
 			SELECT
 				TelemetryKey,
 				toFloat64(count()) AS MetricCount,
 				toFloat64(sum(DataPointCount)) AS MetricDataPointCount
-			FROM (`+strings.Join(tableQueries, " UNION ALL ")+`)
+			FROM (` + strings.Join(tableQueries, " UNION ALL ") + `)
 			GROUP BY TelemetryKey
-		`, queryParams...)
+		`
+		span := instrumentation.StartClickHouseSpan(ctx, "SELECT "+strings.Join(metricTables, " "), query, queryParams)
+		defer span.End()
+
+		return r.Conn.Select(ctx, &metricRows, query, queryParams...)
 	})
 
 	if err := eg.Wait(); err != nil {
