@@ -23,6 +23,92 @@ type TraceOverview struct {
 
 	// Name of the service from which the root span originates.
 	EntrypointService string `json:"entrypointService"`
+
+	// The root span of the trace, where the trace enters the landscape.
+	Entrypoint TraceEntrypoint `json:"entrypoint"`
+}
+
+// A TraceEntrypoint describes the root span of a trace. If a trace has several spans
+// without a parent, or none because its root span is missing, it is the earliest of them.
+type TraceEntrypoint struct {
+	SpanID string `json:"spanId"`
+	Kind   string `json:"kind"`
+
+	// Lookup key of the entity to which the span belongs.
+	TelemetryKey string `json:"telemetryKey,omitempty"`
+
+	// Where the request comes from that started the trace, if the root span handles a request from
+	// outside the landscape (span kind server or consumer) and the collector recorded its origin.
+	Origin *TraceOrigin `json:"origin,omitempty"`
+}
+
+// A TraceOrigin describes where a request comes from that enters a service,
+// as recorded by the ExplorViz collector in the explorviz.origin.* span attributes.
+type TraceOrigin struct {
+	// How the request reached the service: "http", "rpc", "messaging" or "unknown".
+	Type string `json:"type"`
+
+	// The client or peer address, or the destination a message was received from.
+	Caller string `json:"caller,omitempty"`
+
+	// The user agent of an HTTP client.
+	UserAgent string `json:"userAgent,omitempty"`
+
+	// The request as the service received it, e.g. "GET /orders/{id}".
+	Request string `json:"request,omitempty"`
+
+	// The system through which the request came, e.g. "kafka".
+	System string `json:"system,omitempty"`
+}
+
+// A traceOverviewRow is a row of the trace catalog query, from which a [TraceOverview] is built.
+type traceOverviewRow struct {
+	TraceID           string
+	Name              string
+	StartUnixNano     int64
+	EndUnixNano       int64
+	SpanCount         uint64
+	Services          []string
+	EntrypointService string
+
+	EntrypointSpanID       string
+	EntrypointKind         string
+	EntrypointTelemetryKey string
+
+	OriginType      string
+	OriginCaller    string
+	OriginUserAgent string
+	OriginRequest   string
+	OriginSystem    string
+}
+
+func (r traceOverviewRow) overview() TraceOverview {
+	var origin *TraceOrigin
+	if r.OriginType != "" {
+		origin = &TraceOrigin{
+			Type:      r.OriginType,
+			Caller:    r.OriginCaller,
+			UserAgent: r.OriginUserAgent,
+			Request:   r.OriginRequest,
+			System:    r.OriginSystem,
+		}
+	}
+
+	return TraceOverview{
+		TraceID:           r.TraceID,
+		Name:              r.Name,
+		StartUnixNano:     r.StartUnixNano,
+		EndUnixNano:       r.EndUnixNano,
+		SpanCount:         r.SpanCount,
+		Services:          r.Services,
+		EntrypointService: r.EntrypointService,
+		Entrypoint: TraceEntrypoint{
+			SpanID:       r.EntrypointSpanID,
+			Kind:         r.EntrypointKind,
+			TelemetryKey: r.EntrypointTelemetryKey,
+			Origin:       origin,
+		},
+	}
 }
 
 // A Span is a detailed representation of an OpenTelemetry span.

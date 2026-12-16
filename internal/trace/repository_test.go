@@ -29,7 +29,8 @@ func ptr[T any](v T) *T {
 
 // newRepository returns a repository for a database with three traces:
 //
-//   - t1 takes 5s: its root span of entity "a" calls a function of entity "b", which calls back into "a"
+//   - t1 takes 5s: its root span of entity "a" handles a request from a browser and calls a function
+//     of entity "b", which calls back into "a"
 //   - t2 takes 1s and consists of a single span of entity "a" that belongs to a commit
 //   - t3 takes 9s: its root span of entity "c" calls a function of entity "a"
 //
@@ -43,7 +44,15 @@ func newRepository(t *testing.T) Repository {
 	c := testdb.Entity{Key: "c", Service: "svc-c"}
 
 	testdb.InsertSpans(t, conn,
-		testdb.Span{Entity: a, TraceID: "t1", SpanID: "a1", Name: "handle order", Kind: "Server", Start: at(0), Duration: 5 * sec},
+		testdb.Span{
+			Entity: testdb.Entity{Key: "a", Service: "svc-a", Attributes: map[string]string{
+				"explorviz.origin.type":      "http",
+				"explorviz.origin.caller":    "10.0.0.3",
+				"explorviz.origin.useragent": "Mozilla/5.0 Firefox/133.0",
+				"explorviz.origin.request":   "POST /orders",
+			}},
+			TraceID: "t1", SpanID: "a1", Name: "handle order", Kind: "Server", Start: at(0), Duration: 5 * sec,
+		},
 		testdb.Span{Entity: b, TraceID: "t1", SpanID: "b1", ParentID: "a1", Name: "load customer", Kind: "Client", Start: at(1), Duration: 2 * sec},
 		testdb.Span{Entity: a, TraceID: "t1", SpanID: "a2", ParentID: "b1", Name: "notify", Kind: "Internal", Start: at(2), Duration: 500 * ms},
 
@@ -102,9 +111,51 @@ func TestFindLandscapeTraces(t *testing.T) {
 			SpanCount:         3,
 			Services:          []string{"svc-a", "svc-b"},
 			EntrypointService: "svc-a",
+			Entrypoint: TraceEntrypoint{
+				SpanID:       "a1",
+				Kind:         "Server",
+				TelemetryKey: "a",
+				Origin: &TraceOrigin{
+					Type:      "http",
+					Caller:    "10.0.0.3",
+					UserAgent: "Mozilla/5.0 Firefox/133.0",
+					Request:   "POST /orders",
+				},
+			},
 		}
 		if !reflect.DeepEqual(traces[0], want) {
 			t.Errorf("got %+v, want %+v", traces[0], want)
+		}
+	})
+
+	t.Run("leaves out the origin if the collector recorded none", func(t *testing.T) {
+		traces, err := repo.findLandscapeTraces(ctx, testdb.Token, traceSearchParams{SortBy: sortNewest, Limit: ptr(uint64(1))})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := TraceEntrypoint{SpanID: "c1", Kind: "Server", TelemetryKey: "c"}
+		if len(traces) != 1 || !reflect.DeepEqual(traces[0].Entrypoint, want) {
+			t.Errorf("got %+v, want one trace with entrypoint %+v", traces, want)
+		}
+	})
+
+	t.Run("takes the earliest span as entrypoint if the root span is missing", func(t *testing.T) {
+		conn := testdb.Open(t)
+		testdb.InsertSpans(t, conn,
+			testdb.Span{Entity: testdb.Entity{Key: "b"}, TraceID: "t5", SpanID: "b2", ParentID: "gone", Name: "late", Kind: "Internal", Start: at(2), Duration: sec},
+			testdb.Span{Entity: testdb.Entity{Key: "a"}, TraceID: "t5", SpanID: "a5", ParentID: "gone", Name: "early", Kind: "Client", Start: at(1), Duration: sec},
+		)
+
+		repo := Repository{Conn: conn}
+		traces, err := repo.findLandscapeTraces(ctx, testdb.Token, traceSearchParams{SortBy: sortOldest})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := TraceEntrypoint{SpanID: "a5", Kind: "Client", TelemetryKey: "a"}
+		if len(traces) != 1 || traces[0].Name != "early" || !reflect.DeepEqual(traces[0].Entrypoint, want) {
+			t.Errorf("got %+v, want one trace named early with entrypoint %+v", traces, want)
 		}
 	})
 

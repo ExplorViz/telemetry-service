@@ -137,21 +137,30 @@ func (r *Repository) findLandscapeTraces(ctx context.Context, landscapeToken str
 		queryParams = append(queryParams, clickhouse.Named("limit", *params.Limit))
 	}
 
+	// The entrypoint is the root span, or the earliest span if the trace has no single root:
+	// argMin over (has a parent, start time, span ID) prefers spans without a parent, then earlier ones,
+	// and picks the same span for every column.
+	entry := func(column string) string {
+		return "argMin(" + column + ", (notEmpty(ParentSpanId), Timestamp_ns, SpanId))"
+	}
+
 	query := `
 		SELECT
 			TraceId AS TraceID,
 			COUNT(DISTINCT SpanId) AS SpanCount,
-			coalesce(
-			    anyOrNullIf(SpanName, empty(ParentSpanId)),
-			    argMin(SpanName, Timestamp_ns)
-			) AS Name,
+			` + entry("SpanName") + ` AS Name,
 			groupUniqArray(firstNonDefault(ExplorvizServiceName, ServiceName)) AS Services,
 			min(Timestamp_ns) AS StartUnixNano,
 			max(Timestamp_ns + Duration) AS EndUnixNano,
-			coalesce(
-				anyOrNullIf(firstNonDefault(ExplorvizServiceName, ServiceName), empty(ParentSpanId)),
-				argMin(firstNonDefault(ExplorvizServiceName, ServiceName), Timestamp_ns)
-			) AS EntrypointService
+			` + entry("firstNonDefault(ExplorvizServiceName, ServiceName)") + ` AS EntrypointService,
+			` + entry("SpanId") + ` AS EntrypointSpanID,
+			` + entry("SpanKind") + ` AS EntrypointKind,
+			` + entry("ExplorvizTelemetryKey") + ` AS EntrypointTelemetryKey,
+			` + entry("SpanAttributes['explorviz.origin.type']") + ` AS OriginType,
+			` + entry("SpanAttributes['explorviz.origin.caller']") + ` AS OriginCaller,
+			` + entry("SpanAttributes['explorviz.origin.useragent']") + ` AS OriginUserAgent,
+			` + entry("SpanAttributes['explorviz.origin.request']") + ` AS OriginRequest,
+			` + entry("SpanAttributes['explorviz.origin.system']") + ` AS OriginSystem
 		FROM otel_traces
 		WHERE TraceId IN (
 			SELECT TraceId
@@ -161,14 +170,19 @@ func (r *Repository) findLandscapeTraces(ctx context.Context, landscapeToken str
 		GROUP BY TraceId
 		` + queryCursor + ordering + queryLimit
 
-	traces := []TraceOverview{}
+	rows := []traceOverviewRow{}
 
 	span := instrumentation.StartClickHouseSpan(ctx, "SELECT otel_traces", query, queryParams)
 	defer span.End()
 
-	err := r.Conn.Select(ctx, &traces, query, queryParams...)
+	err := r.Conn.Select(ctx, &rows, query, queryParams...)
 	if err != nil {
 		return []TraceOverview{}, err
+	}
+
+	traces := make([]TraceOverview, len(rows))
+	for i, row := range rows {
+		traces[i] = row.overview()
 	}
 
 	return traces, nil
